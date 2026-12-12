@@ -1,0 +1,6 @@
+{
+  "name": "ClarityWrite",
+  "description": "A fast, distraction-free AI grammar, spelling, punctuation, and clarity checker with tone adaptation, side-by-side polishing, and PDF/Markdown export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
