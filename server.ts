@@ -117,6 +117,56 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const resolveBaseUrl = (req: Request) => {
+    const envUrl = process.env.APP_URL?.trim();
+    if (envUrl && envUrl !== 'MY_APP_URL') {
+      return envUrl.replace(/\/+$/, '');
+    }
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
+    const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host');
+    return host ? `${proto}://${host}` : 'https://yourdomain.com';
+  };
+
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = resolveBaseUrl(req);
+    res.type('text/plain');
+    res.send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${baseUrl}/sitemap.xml`,
+        '',
+      ].join('\n')
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const baseUrl = resolveBaseUrl(req);
+    const today = new Date().toISOString().split('T')[0];
+    const entries = [
+      { path: '/', changefreq: 'weekly', priority: '1.0' },
+      { path: '/#about', changefreq: 'monthly', priority: '0.7' },
+      { path: '/#contact', changefreq: 'monthly', priority: '0.7' },
+      { path: '/#privacy', changefreq: 'monthly', priority: '0.5' },
+      { path: '/#terms', changefreq: 'monthly', priority: '0.5' },
+      { path: '/#disclaimer', changefreq: 'monthly', priority: '0.5' },
+    ];
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...entries.map(
+        (entry) =>
+          `  <url>\n    <loc>${baseUrl}${entry.path}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`
+      ),
+      '</urlset>',
+    ].join('\n');
+
+    res.type('application/xml');
+    res.send(xml);
+  });
+
   app.post('/api/check', async (req, res) => {
     try {
       const text = typeof req.body?.text === 'string' ? req.body.text : '';
