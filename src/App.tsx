@@ -38,8 +38,12 @@ const SUBPAGE_VIEWS: ReadonlyArray<Exclude<PageView, 'home'>> = [
   'disclaimer',
 ];
 
-function getInitialViewFromHash(): PageView {
+function resolveViewFromLocation(): PageView {
   if (typeof window === 'undefined') return 'home';
+  const pathSegment = window.location.pathname.replace(/^\/+|\/+$/g, '') as PageView;
+  if (SUBPAGE_VIEWS.includes(pathSegment as Exclude<PageView, 'home'>)) {
+    return pathSegment;
+  }
   const hash = window.location.hash.replace(/^#/, '') as PageView;
   if (SUBPAGE_VIEWS.includes(hash as Exclude<PageView, 'home'>)) {
     return hash;
@@ -103,7 +107,7 @@ export default function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
-  const [activeView, setActiveView] = useState<PageView>(getInitialViewFromHash);
+  const [activeView, setActiveView] = useState<PageView>(resolveViewFromLocation);
 
   const [text, setText] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
@@ -170,30 +174,30 @@ export default function App() {
     }
   }, [historyItems]);
 
-  // Sync browser hash back/forward navigation
+  // Sync browser Back/Forward navigation
   useEffect(() => {
-    const handleHashChange = () => {
-      const raw = window.location.hash.replace(/^#/, '');
-      if (SUBPAGE_VIEWS.includes(raw as Exclude<PageView, 'home'>)) {
-        setActiveView(raw as PageView);
-      } else {
-        setActiveView('home');
-      }
+    const syncRoute = () => {
+      setActiveView(resolveViewFromLocation());
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
 
   const handleNavigate = useCallback((view: PageView, sectionId?: string) => {
     setActiveView(view);
     if (view !== 'home') {
-      window.location.hash = view;
+      window.history.pushState({}, '', `/${view}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
+    const nextUrl = sectionId && sectionId !== 'workspace' ? `/#${sectionId}` : '/';
+    window.history.pushState({}, '', nextUrl);
     if (sectionId) {
-      window.location.hash = sectionId;
       window.setTimeout(() => {
         const el = document.getElementById(sectionId);
         if (el) {
@@ -203,7 +207,6 @@ export default function App() {
         }
       }, 60);
     } else {
-      window.location.hash = 'workspace';
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);

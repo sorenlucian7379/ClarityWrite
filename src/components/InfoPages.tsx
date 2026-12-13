@@ -319,7 +319,7 @@ function PrivacyContent() {
 
       <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
         Your privacy is central to how <strong>ClarityWrite</strong> (accessible at{' '}
-        <code>yourdomain.com</code>) is designed. This Privacy Policy explains how local text
+        <code>claritywrite.netlify.app</code>) is designed. This Privacy Policy explains how local text
         handling, browser storage, analytics, and third-party services work when you visit or use
         our web application.
       </p>
@@ -416,7 +416,7 @@ function TermsContent() {
       </div>
 
       <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
-        By accessing or using <strong>ClarityWrite</strong> (<code>yourdomain.com</code>), you
+        By accessing or using <strong>ClarityWrite</strong> (<code>claritywrite.netlify.app</code>), you
         agree to comply with and be bound by the following Terms of Use.
       </p>
 
