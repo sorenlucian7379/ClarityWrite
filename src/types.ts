@@ -35,3 +35,5 @@ export interface DraftHistoryItem {
   issuesCount: number;
   updatedAt: string;
 }
+
+export type PageView = 'home' | 'about' | 'contact' | 'privacy' | 'terms' | 'disclaimer';

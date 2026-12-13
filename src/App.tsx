@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookmarkPlus, FileDown, FileText, History } from 'lucide-react';
 import { EditorPane } from './components/EditorPane';
+import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { InfoPages } from './components/InfoPages';
 import { PolishModal } from './components/PolishModal';
 import { SuggestionsPanel } from './components/SuggestionsPanel';
+import { TrustSections } from './components/TrustSections';
 import { SampleTextItem } from './data/samples';
-import { CheckResponse, DraftHistoryItem, GrammarIssue, PolishResponse, ToneOption } from './types';
+import {
+  CheckResponse,
+  DraftHistoryItem,
+  GrammarIssue,
+  PageView,
+  PolishResponse,
+  ToneOption,
+} from './types';
 import { exportAsMarkdown, exportAsPdf } from './utils/exportUtils';
 import {
   applyAllFixes,
@@ -18,6 +29,23 @@ import {
 const HISTORY_STORAGE_KEY = 'claritywrite_history_v1';
 const THEME_STORAGE_KEY = 'claritywrite_theme_v1';
 const DRAFT_STORAGE_KEY = 'claritywrite_active_draft_v1';
+
+const SUBPAGE_VIEWS: ReadonlyArray<Exclude<PageView, 'home'>> = [
+  'about',
+  'contact',
+  'privacy',
+  'terms',
+  'disclaimer',
+];
+
+function getInitialViewFromHash(): PageView {
+  if (typeof window === 'undefined') return 'home';
+  const hash = window.location.hash.replace(/^#/, '') as PageView;
+  if (SUBPAGE_VIEWS.includes(hash as Exclude<PageView, 'home'>)) {
+    return hash;
+  }
+  return 'home';
+}
 
 interface UndoSnapshot {
   text: string;
@@ -74,6 +102,8 @@ export default function App() {
     if (stored === 'dark' || stored === 'light') return stored;
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
+
+  const [activeView, setActiveView] = useState<PageView>(getInitialViewFromHash);
 
   const [text, setText] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
@@ -139,6 +169,44 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [historyItems]);
+
+  // Sync browser hash back/forward navigation
+  useEffect(() => {
+    const handleHashChange = () => {
+      const raw = window.location.hash.replace(/^#/, '');
+      if (SUBPAGE_VIEWS.includes(raw as Exclude<PageView, 'home'>)) {
+        setActiveView(raw as PageView);
+      } else {
+        setActiveView('home');
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const handleNavigate = useCallback((view: PageView, sectionId?: string) => {
+    setActiveView(view);
+    if (view !== 'home') {
+      window.location.hash = view;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (sectionId) {
+      window.location.hash = sectionId;
+      window.setTimeout(() => {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }, 60);
+    } else {
+      window.location.hash = 'workspace';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
 
   const pushUndoSnapshot = useCallback(
     (snapshotText: string, snapshotIssues: GrammarIssue[], score: number | null, checked: boolean) => {
@@ -443,65 +511,138 @@ export default function App() {
     setIsHistoryOpen(false);
   };
 
+  const hasText = Boolean(text.trim());
+
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       <Header
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        onOpenHistory={() => setIsHistoryOpen(true)}
-        historyCount={historyItems.length}
-        onSaveDraft={handleManualSaveDraft}
-        onExportMarkdown={() => text.trim() && exportAsMarkdown(text, tone, writingScore)}
-        onExportPdf={() => text.trim() && exportAsPdf(text, tone, writingScore)}
-        hasText={Boolean(text.trim())}
-        savedJustNow={savedJustNow}
+        activeView={activeView}
+        onNavigate={handleNavigate}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(340px,1fr)] items-start">
-          <EditorPane
-            text={text}
-            onChangeText={handleChangeText}
-            tone={tone}
-            onChangeTone={(nextTone) => {
-              setTone(nextTone);
-            }}
-            issues={issues}
-            activeIssueId={activeIssueId}
-            onSelectIssue={setActiveIssueId}
-            onCheckGrammar={() => runGrammarCheck(text, tone)}
-            onPolishText={handlePolishText}
-            isChecking={isChecking}
-            isPolishing={isPolishing}
-            autoCheck={autoCheck}
-            onToggleAutoCheck={() => setAutoCheck((prev) => !prev)}
-            onUndo={handleUndo}
-            canUndo={undoStack.length > 0}
-            onClear={handleClear}
-            onLoadSample={handleLoadSample}
-            metrics={metrics}
-            onExportMarkdown={() => text.trim() && exportAsMarkdown(text, tone, writingScore)}
-            onExportPdf={() => text.trim() && exportAsPdf(text, tone, writingScore)}
-            jumpRequestToken={jumpRequestToken}
-          />
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 lg:px-8">
+        {activeView === 'home' ? (
+          <>
+            {/* Hero Intro & Workspace Section */}
+            <section id="workspace" className="pt-7 pb-4 scroll-mt-20">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                <div className="max-w-2xl">
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 text-balance">
+                    Write with clarity, accuracy, and confidence
+                  </h1>
+                  <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+                    Detect spelling, grammar, punctuation, and style issues with tone adaptation,
+                    side-by-side polishing, and instant PDF or Markdown export.
+                  </p>
+                </div>
 
-          <SuggestionsPanel
-            issues={issues}
-            activeIssueId={activeIssueId}
-            onSelectAndJump={handleSelectAndJump}
-            onAcceptFix={handleAcceptFix}
-            onDismissIssue={handleDismissIssue}
-            onAcceptAll={handleAcceptAll}
-            isChecking={isChecking}
-            hasChecked={hasChecked}
-            hasText={Boolean(text.trim())}
-            writingScore={writingScore}
-            summary={summary}
-            errorMessage={checkError}
-            onRetryCheck={() => runGrammarCheck(text, tone)}
+                {/* Quick Tool Utility Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsHistoryOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <History className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>History</span>
+                    <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                      ({historyItems.length})
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleManualSaveDraft}
+                    disabled={!hasText}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{savedJustNow ? 'Saved' : 'Save Draft'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => hasText && exportAsMarkdown(text, tone, writingScore)}
+                    disabled={!hasText}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Markdown</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => hasText && exportAsPdf(text, tone, writingScore)}
+                    disabled={!hasText}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Export PDF</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Tool Workspace Grid */}
+              <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(340px,1fr)] items-start">
+                <EditorPane
+                  text={text}
+                  onChangeText={handleChangeText}
+                  tone={tone}
+                  onChangeTone={(nextTone) => {
+                    setTone(nextTone);
+                  }}
+                  issues={issues}
+                  activeIssueId={activeIssueId}
+                  onSelectIssue={setActiveIssueId}
+                  onCheckGrammar={() => runGrammarCheck(text, tone)}
+                  onPolishText={handlePolishText}
+                  isChecking={isChecking}
+                  isPolishing={isPolishing}
+                  autoCheck={autoCheck}
+                  onToggleAutoCheck={() => setAutoCheck((prev) => !prev)}
+                  onUndo={handleUndo}
+                  canUndo={undoStack.length > 0}
+                  onClear={handleClear}
+                  onLoadSample={handleLoadSample}
+                  metrics={metrics}
+                  onExportMarkdown={() => hasText && exportAsMarkdown(text, tone, writingScore)}
+                  onExportPdf={() => hasText && exportAsPdf(text, tone, writingScore)}
+                  jumpRequestToken={jumpRequestToken}
+                />
+
+                <SuggestionsPanel
+                  issues={issues}
+                  activeIssueId={activeIssueId}
+                  onSelectAndJump={handleSelectAndJump}
+                  onAcceptFix={handleAcceptFix}
+                  onDismissIssue={handleDismissIssue}
+                  onAcceptAll={handleAcceptAll}
+                  isChecking={isChecking}
+                  hasChecked={hasChecked}
+                  hasText={hasText}
+                  writingScore={writingScore}
+                  summary={summary}
+                  errorMessage={checkError}
+                  onRetryCheck={() => runGrammarCheck(text, tone)}
+                />
+              </div>
+            </section>
+
+            {/* How to Use, Why Use Features, and Interactive FAQ */}
+            <TrustSections />
+          </>
+        ) : (
+          <InfoPages
+            view={activeView}
+            onBackToTool={() => handleNavigate('home', 'workspace')}
+            onNavigate={(view) => handleNavigate(view)}
           />
-        </div>
+        )}
       </main>
+
+      <Footer onNavigate={handleNavigate} />
 
       <PolishModal
         isOpen={isPolishOpen}

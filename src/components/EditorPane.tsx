@@ -190,9 +190,9 @@ export function EditorPane({
 
   return (
     <section
-      id="workspace"
+      id="workspace-editor"
       aria-label="Writing Editor"
-      className="flex flex-col rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 overflow-hidden"
+      className="flex flex-col rounded-xl border border-zinc-200 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-none overflow-hidden"
     >
       {/* Top Workspace Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
