@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -9,7 +9,24 @@ import type { ToneOption } from './src/types';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolvePort(): number {
+  const portFlagIndex = process.argv.findIndex((arg) => arg === '--port' || arg === '-p');
+  if (portFlagIndex !== -1 && process.argv[portFlagIndex + 1]) {
+    const parsed = Number(process.argv[portFlagIndex + 1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const portEq = process.argv.find((arg) => arg.startsWith('--port='));
+  if (portEq) {
+    const parsed = Number(portEq.split('=')[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    return 3000;
+  }
+  return Number(process.env.PORT) || 3000;
+}
+
+const PORT = resolvePort();
 const VALID_TONES: ToneOption[] = ['General', 'Professional / Email', 'Academic', 'Casual'];
 
 function getGeminiClient(): GoogleGenAI {
@@ -25,6 +42,51 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function safeParseModelJson<T>(rawText: string | undefined): T {
+  let cleaned = (rawText ?? '').trim();
+  if (!cleaned) {
+    throw new Error('Empty response from Gemini model.');
+  }
+
+  // Strip optional markdown code fences if present
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    // Fallback: extract outermost JSON object if stray text surrounds it
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+    }
+    throw new Error('Model returned invalid JSON structure.');
+  }
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isAuthError =
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('not configured');
+      if (isAuthError || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+    }
+  }
+  throw lastError;
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -51,6 +113,10 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
   app.post('/api/check', async (req, res) => {
     try {
       const text = typeof req.body?.text === 'string' ? req.body.text : '';
@@ -68,59 +134,65 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [
-          `Target Tone & Audience: ${tone}`,
-          `Analyze the following text carefully:\n"""\n${text}\n"""`,
-        ].join('\n\n'),
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: `You are an expert copyeditor and writing assistant. Analyze the user's text for spelling mistakes, grammar errors, punctuation errors, and clarity/style improvements appropriate for the requested Target Tone & Audience (${tone}).
+
+      const parsed = await withRetry(async () => {
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [
+            `Target Tone & Audience: ${tone}`,
+            `Analyze the following text carefully:\n"""\n${text}\n"""`,
+          ].join('\n\n'),
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction: `You are an expert copyeditor and writing assistant. Analyze the user's text for spelling mistakes, grammar errors, punctuation errors, and clarity/style improvements appropriate for the requested Target Tone & Audience (${tone}).
 
 Rules:
 1. Return ONLY genuine, accurate issues. If the text has no errors, return an empty issues array and a high writingScore (95-100).
-2. Every issue's "original" field MUST be an exact, character-for-character substring present in the input text (preserve exact casing and punctuation). Keep spans as tight and minimal as possible (e.g., the misspelled word or erroneous phrase, not entire paragraphs).
+2. Every issue's "original" field MUST be an exact, character-for-character substring present in the input text that will be directly replaced by an item from "replacements" (preserve exact casing and punctuation; e.g., if replacing "your" with "you're", "original" must be "your", not "doing").
 3. Set "occurrenceIndex" to the 0-based index of which occurrence of "original" in the text has the error (0 for the first occurrence, 1 for the second, etc.).
-4. Provide 1 to 3 crisp, natural replacement strings in "replacements" (ordered best first) that preserve the author's intended meaning while matching the "${tone}" tone.
+4. Provide 1 to 3 crisp, natural replacement strings in "replacements" (ordered best first) that cleanly substitute for "original" while matching the "${tone}" tone.
 5. Categorize each issue strictly as one of: "Spelling", "Grammar", "Punctuation", or "Clarity / Style".
 6. Keep "explanation" concise (under 20 words), friendly, and immediately clear to a non-linguist.
 7. Never produce overlapping spans across issues.
 8. Provide an overall "writingScore" (0-100) and a 1-sentence "summary".`,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              issues: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    original: { type: Type.STRING },
-                    replacements: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                issues: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      original: { type: Type.STRING },
+                      replacements: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                      category: {
+                        type: Type.STRING,
+                        enum: ['Spelling', 'Grammar', 'Punctuation', 'Clarity / Style'],
+                      },
+                      explanation: { type: Type.STRING },
+                      occurrenceIndex: { type: Type.INTEGER },
                     },
-                    category: {
-                      type: Type.STRING,
-                      enum: ['Spelling', 'Grammar', 'Punctuation', 'Clarity / Style'],
-                    },
-                    explanation: { type: Type.STRING },
-                    occurrenceIndex: { type: Type.INTEGER },
+                    required: ['original', 'replacements', 'category', 'explanation', 'occurrenceIndex'],
                   },
-                  required: ['original', 'replacements', 'category', 'explanation', 'occurrenceIndex'],
                 },
+                summary: { type: Type.STRING },
+                writingScore: { type: Type.INTEGER },
               },
-              summary: { type: Type.STRING },
-              writingScore: { type: Type.INTEGER },
+              required: ['issues', 'summary', 'writingScore'],
             },
-            required: ['issues', 'summary', 'writingScore'],
           },
-        },
-      });
+        });
 
-      const rawJson = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(rawJson);
+        return safeParseModelJson<{
+          issues?: unknown[];
+          summary?: string;
+          writingScore?: number;
+        }>(response.text);
+      });
 
       res.json({
         issues: Array.isArray(parsed.issues) ? parsed.issues : [],
@@ -154,37 +226,42 @@ Rules:
       }
 
       const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [
-          `Target Tone & Audience: ${tone}`,
-          `Polish the following text:\n"""\n${text}\n"""`,
-        ].join('\n\n'),
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: `You are a senior editor. Rewrite and polish the user's text so it is grammatically flawless, properly punctuated, clear, and naturally aligned with the "${tone}" tone.
+
+      const parsed = await withRetry(async () => {
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [
+            `Target Tone & Audience: ${tone}`,
+            `Polish the following text:\n"""\n${text}\n"""`,
+          ].join('\n\n'),
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction: `You are a senior editor. Rewrite and polish the user's text so it is grammatically flawless, properly punctuated, clear, and naturally aligned with the "${tone}" tone.
 
 Rules:
 1. Preserve the user's core meaning, facts, names, and paragraph structure.
 2. Do not add fabricated details or unnecessary fluff.
 3. Return "polishedText" containing the full improved text, and "summaryOfChanges" containing 3 to 5 brief, specific bullet points describing the improvements made.`,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              polishedText: { type: Type.STRING },
-              summaryOfChanges: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                polishedText: { type: Type.STRING },
+                summaryOfChanges: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
               },
+              required: ['polishedText', 'summaryOfChanges'],
             },
-            required: ['polishedText', 'summaryOfChanges'],
           },
-        },
-      });
+        });
 
-      const rawJson = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(rawJson);
+        return safeParseModelJson<{
+          polishedText?: string;
+          summaryOfChanges?: string[];
+        }>(response.text);
+      });
 
       res.json({
         polishedText: typeof parsed.polishedText === 'string' ? parsed.polishedText : text,
@@ -196,6 +273,21 @@ Rules:
       const { status, message } = formatGeminiError(err);
       res.status(status).json({ error: message });
     }
+  });
+
+  // Ensure unmatched /api routes always return JSON instead of HTML
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Ensure Express middleware errors (e.g., malformed JSON body) return JSON instead of HTML
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/')) {
+      const message = err instanceof Error ? err.message : 'Invalid request payload.';
+      res.status(400).json({ error: message });
+      return;
+    }
+    next(err);
   });
 
   if (process.env.NODE_ENV !== 'production') {

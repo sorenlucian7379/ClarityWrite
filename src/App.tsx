@@ -197,18 +197,34 @@ export default function App() {
           signal: controller.signal,
         });
 
-        const data = (await res.json()) as CheckResponse & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'Failed to analyze text.');
+        const rawBody = await res.text();
+        let parsed: (CheckResponse & { error?: string }) | null = null;
+        try {
+          parsed = rawBody ? (JSON.parse(rawBody) as CheckResponse & { error?: string }) : null;
+        } catch {
+          parsed = null;
         }
 
-        const resolved = resolveIssueOffsets(targetText, data.issues || []);
+        if (!res.ok) {
+          throw new Error(
+            parsed?.error ||
+              (res.status === 502 || res.status === 504
+                ? 'The request timed out while checking your text. Please try again.'
+                : `Unable to check grammar (HTTP ${res.status}). Please try again.`)
+          );
+        }
+
+        if (!parsed || !Array.isArray(parsed.issues)) {
+          throw new Error('Received an unexpected response from the server. Please try again.');
+        }
+
+        const resolved = resolveIssueOffsets(targetText, parsed.issues);
         setIssues(resolved);
         setActiveIssueId(resolved[0]?.id ?? null);
-        setWritingScore(data.writingScore);
-        setSummary(data.summary);
+        setWritingScore(parsed.writingScore);
+        setSummary(parsed.summary);
         setHasChecked(true);
-        saveDraftToHistory(targetText, targetTone, data.writingScore, resolved.length);
+        saveDraftToHistory(targetText, targetTone, parsed.writingScore, resolved.length);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setCheckError(
@@ -356,12 +372,28 @@ export default function App() {
         body: JSON.stringify({ text, tone }),
       });
 
-      const data = (await res.json()) as PolishResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to polish text.');
+      const rawBody = await res.text();
+      let parsed: (PolishResponse & { error?: string }) | null = null;
+      try {
+        parsed = rawBody ? (JSON.parse(rawBody) as PolishResponse & { error?: string }) : null;
+      } catch {
+        parsed = null;
       }
 
-      setPolishResult(data);
+      if (!res.ok) {
+        throw new Error(
+          parsed?.error ||
+            (res.status === 502 || res.status === 504
+              ? 'The request timed out while polishing your text. Please try again.'
+              : `Unable to polish text (HTTP ${res.status}). Please try again.`)
+        );
+      }
+
+      if (!parsed || typeof parsed.polishedText !== 'string') {
+        throw new Error('Received an unexpected response from the server. Please try again.');
+      }
+
+      setPolishResult(parsed);
     } catch (err) {
       setPolishError(
         err instanceof Error ? err.message : 'Unable to polish text right now.'
