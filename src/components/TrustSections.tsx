@@ -106,7 +106,7 @@ export function TrustSections() {
 
         <div className="mt-7 grid grid-cols-1 gap-5 md:grid-cols-3">
           {HOW_TO_STEPS.map((item) => (
-            <div
+            <article
               key={item.step}
               className="rounded-xl border border-zinc-200 bg-white p-6 shadow-xs transition-all duration-200 hover:border-zinc-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
             >
@@ -119,7 +119,7 @@ export function TrustSections() {
               <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
                 {item.description}
               </p>
-            </div>
+            </article>
           ))}
         </div>
       </section>
@@ -142,7 +142,7 @@ export function TrustSections() {
           {FEATURE_ITEMS.map((item) => {
             const Icon = item.icon;
             return (
-              <div
+              <article
                 key={item.title}
                 className="rounded-xl border border-zinc-200 bg-white p-6 shadow-xs transition-all duration-200 hover:border-zinc-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
               >
@@ -155,7 +155,7 @@ export function TrustSections() {
                 <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
                   {item.description}
                 </p>
-              </div>
+              </article>
             );
           })}
         </div>

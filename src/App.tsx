@@ -187,6 +187,18 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const titles: Record<PageView, string> = {
+      home: 'ClarityWrite | Write with clarity, accuracy, and confidence',
+      about: 'About Us | ClarityWrite',
+      contact: 'Contact Us | ClarityWrite',
+      privacy: 'Privacy Policy | ClarityWrite',
+      terms: 'Terms of Use | ClarityWrite',
+      disclaimer: 'Disclaimer | ClarityWrite',
+    };
+    document.title = titles[activeView];
+  }, [activeView]);
+
   const handleNavigate = useCallback((view: PageView, sectionId?: string) => {
     setActiveView(view);
     if (view !== 'home') {
